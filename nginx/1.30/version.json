@@ -1,0 +1,19 @@
+{
+  "product": "nginx",
+  "line": "1.30",
+  "version": "1.30.8",
+  "source": {
+    "url": "https://nginx.org/download/nginx-1.30.8.tar.gz",
+    "hash": "sha256-+GcxStoy5xe5SZMIWWVsSKctxmV67FmNtYry+YpA4cE="
+  },
+  "upstream": {
+    "tag": "1.30.8"
+  },
+  "status": "supported",
+  "eol": null,
+  "tiers": [
+    "hardened",
+    "locked"
+  ],
+  "patches": []
+}
