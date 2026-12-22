@@ -9,8 +9,8 @@
   "upstream": {
     "tag": "1.28.0"
   },
-  "status": "supported",
-  "eol": null,
+  "status": "retired",
+  "eol": "2026-04-14",
   "tiers": [
     "hardened",
     "locked"
