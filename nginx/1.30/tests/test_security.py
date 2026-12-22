@@ -44,6 +44,19 @@ UPSTREAM_MODULES = [
 # Prefixes of the flags the locked tier leaves out.
 LOCKED_DROPS = ("stream", "mail", "http_dav_module")
 
+class TestDependencyVersions:
+    """Minimum versions of the linked libraries."""
+
+    def test_openssl_version(self, container: Container) -> None:
+        """nginx is built with OpenSSL 3.5.10 or newer."""
+        exit_code, output = exec_text(container, ["nginx", "-V"])
+        assert exit_code == 0
+        match = re.search(r"built with OpenSSL (\d+)\.(\d+)\.(\d+)", output)
+        assert match, f"No OpenSSL version in:\n{output}"
+        assert tuple(map(int, match.groups())) >= (3, 5, 10), match.group(0)
+        assert "running with OpenSSL" not in output, output
+
+
 class TestSecurityHardening:
     """Test security hardening features."""
 
