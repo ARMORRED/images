@@ -2,8 +2,8 @@
 # Dependency pins and patches for this line go here.
 final: prev: {
   # The OpenSSL nginx links, from the upstream release archive, with the nixpkgs
-  # patches. It has its own name: replacing `openssl` recurses through fetchurl
-  # and rebuilds every package of the build tools.
+  # patches. It has its own name: a new source on `openssl` itself ends in an
+  # infinite recursion when the image is evaluated.
   # Remove it, and the openssl argument in flake.nix, when the pinned nixpkgs has
   # openssl 3.5.10 or newer.
   opensslNginx = prev.openssl.overrideAttrs (_: {
