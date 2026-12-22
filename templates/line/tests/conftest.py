@@ -53,7 +53,6 @@ def container(podman_client: podman.PodmanClient, request: pytest.FixtureRequest
         wait_until_listening(container)
         yield container
     finally:
-        container.stop(timeout=10)
         container.remove(force=True)
 
 

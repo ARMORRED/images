@@ -1,0 +1,9 @@
+{
+  "name": "memcached",
+  "category": "Caching",
+  "description": "Hardened Memcached in-memory cache",
+  "homepage": "https://memcached.org",
+  "licence": "BSD-3-Clause",
+  "upstream_image": "docker.io/library/memcached",
+  "main_binary": "/usr/local/bin/memcached"
+}

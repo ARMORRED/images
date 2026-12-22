@@ -1,0 +1,19 @@
+{
+  "product": "memcached",
+  "line": "1.6",
+  "version": "1.6.47",
+  "source": {
+    "url": "https://memcached.org/files/memcached-1.6.47.tar.gz",
+    "hash": "sha256-Go7PQjtSgUf4+3oe82Io4J5wXKWPj4qi78CefUO1sT4="
+  },
+  "upstream": {
+    "tag": "1.6.47"
+  },
+  "status": "candidate",
+  "eol": null,
+  "tiers": [
+    "hardened",
+    "locked"
+  ],
+  "patches": []
+}

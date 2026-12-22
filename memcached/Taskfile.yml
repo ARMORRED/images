@@ -1,0 +1,5 @@
+version: "3"
+includes:
+  product:
+    taskfile: ../taskfiles/product.yml
+    flatten: true
