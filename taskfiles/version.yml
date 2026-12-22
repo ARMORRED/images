@@ -76,14 +76,18 @@ tasks:
       - podman load -i "{{.BUILD_DIR}}/{{.TIER}}/image.tar"
 
   run:
-    desc: Run the hardened tier (TIER=locked for the other) on port 8080, read-only, no capabilities
+    desc: Run the hardened tier (TIER=locked for the other) on its exposed ports, read-only, no capabilities
     vars:
       RUN_TIER: '{{default "hardened" .TIER}}'
     cmds:
       - |
-        podman run --rm -p 8080:8080 --read-only --cap-drop ALL \
+        set -euo pipefail
+        image="{{.PRODUCT}}:{{.CURRENT}}-{{.RUN_TIER}}"
+        # Each port the image exposes, at the same number on the loopback address.
+        publish=$(podman image inspect "$image" | sed -nE 's|.*"([0-9]+)/tcp".*|-p 127.0.0.1:\1:\1|p' | sort -u)
+        podman run --rm $publish --read-only --cap-drop ALL \
           --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-          {{.PRODUCT}}:{{.CURRENT}}-{{.RUN_TIER}}
+          "$image"
 
   shell:
     desc: Open a debug shell in the hardened tier (the locked tier has no shell)
@@ -277,8 +281,8 @@ tasks:
         # The source URL of the current version, with the version replaced.
         url=$(nix eval --raw --impure --expr 'let v = builtins.fromJSON (builtins.readFile {{.VERSION_FILE}}); in v.source.url' \
           | sed "s|{{.CURRENT}}|{{.VERSION}}|g")
-        hash=$(nix store prefetch-file --json --hash-type sha256 "$url" | nix develop "{{.ROOT_DIR}}" --command jq -r .hash)
-        nix develop "{{.ROOT_DIR}}" --command jq --arg v "{{.VERSION}}" --arg url "$url" --arg hash "$hash" \
+        hash=$(nix store prefetch-file --json --hash-type sha256 "$url" | nix develop "{{.ROOT_DIR}}" {{.LIB_OVERRIDE}} --command jq -r .hash)
+        nix develop "{{.ROOT_DIR}}" {{.LIB_OVERRIDE}} --command jq --arg v "{{.VERSION}}" --arg url "$url" --arg hash "$hash" \
           '.version = $v | .upstream.tag = $v | .source = { url: $url, hash: $hash }' \
           "{{.VERSION_FILE}}" > "{{.VERSION_FILE}}.tmp"
         mv "{{.VERSION_FILE}}.tmp" "{{.VERSION_FILE}}"
@@ -323,7 +327,7 @@ tasks:
         set -euo pipefail
         base=$(basename "{{.FILE}}")
         cp "{{.FILE}}" "{{.ROOT_DIR}}/patches/$base"
-        nix develop "{{.ROOT_DIR}}" --command jq --arg file "patches/$base" --arg cve "{{.CVE}}" \
+        nix develop "{{.ROOT_DIR}}" {{.LIB_OVERRIDE}} --command jq --arg file "patches/$base" --arg cve "{{.CVE}}" \
           '.patches += [{ file: $file, fixes: [$cve], origin: null, remove_when: null }]' \
           "{{.VERSION_FILE}}" > "{{.VERSION_FILE}}.tmp"
         mv "{{.VERSION_FILE}}.tmp" "{{.VERSION_FILE}}"

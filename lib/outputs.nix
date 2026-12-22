@@ -7,9 +7,10 @@
 #   checks.<t>             archive smoke test
 # and devShells.default.
 #
-# version: parsed version.json. package: main derivation, with passthru.features,
-# passthru.hardening and passthru.nixPatches. image: tier -> { contents,
-# extraCommands, config }. devPackages: tools of the development shell.
+# version: parsed version.json. package: tier -> main derivation, with
+# passthru.features, passthru.hardening and passthru.nixPatches. image: tier ->
+# package of that tier -> { contents, extraCommands, config }. devPackages: tools of
+# the development shell.
 {
   pkgs,
   system,
@@ -27,7 +28,8 @@ let
 
   tierOutputs = tier:
     let
-      img = image tier;
+      main = package tier;
+      img = image tier main;
       tag = "${version.version}-${tier}";
       root = pkgs.buildEnv {
         name = "${version.product}-${tag}-closure";
@@ -49,10 +51,10 @@ let
             inherit (img.config) User Entrypoint Cmd;
             exposedPorts = lib.attrNames (img.config.ExposedPorts or { });
           };
-          features = package.passthru.features;
-          hardening = package.passthru.hardening;
+          features = main.passthru.features;
+          hardening = main.passthru.hardening;
           patches = version.patches;
-          nixPatches = package.passthru.nixPatches;
+          nixPatches = main.passthru.nixPatches;
         };
         rootPaths = img.contents;
       };

@@ -15,8 +15,9 @@ each version line builds a hardened tier and a locked tier.
 | =<product>/<line>/=       | everything one version line needs                       |
 
 A version line is self-contained: =version.json= (version, source, status,
-tiers, patches), =flake.nix=, =flake.lock=, =package/default.nix=, =patches/=,
-=overrides.nix=, =image.nix=, =config/=, =tests/=, =Taskfile.yml=.
+tiers, patches), =flake.nix=, =flake.lock=, =package/default.nix=, =tiers.nix=
+(the package arguments of each tier), =patches/=, =overrides.nix=, =image.nix=,
+=config/=, =tests/=, =Taskfile.yml=.
 
 * Flake outputs of a version line
 
