@@ -2,12 +2,12 @@
 , nixosTests, installShellFiles, replaceVars, removeReferencesTo, gd, geoip
 , perl
 
-# Rebuilds a dependency with the hardened stdenv; see lib/hardening.nix.
-, hardenDep
+# The shared profile, and its function that rebuilds a dependency; see lib/hardening.nix.
+, hardening, hardenDep
 
 , withDebug ? false, withGeoIP ? false, withImageFilter ? false, withKTLS ? true
-, withStream ? true, withMail ? false, withPerl ? true, withSlice ? false
-, withHardening ? false, modules ? [ ]
+, withStream ? true, withMail ? false, withPerl ? false, withSlice ? false
+, withXslt ? true, withDav ? true, withHardening ? true, modules ? [ ]
 
 , pname ? "nginx", version, nginxVersion ? version
   # Source tarball, a fetchurl derivation of the upstream archive.
@@ -74,13 +74,7 @@ let
   };
 
   # Compiler flags added to every object file when hardening is on
-  hardeningCflags = lib.optionals withHardening [
-    "-fstack-clash-protection"
-    "-fcf-protection=full"
-    "-fno-delete-null-pointer-checks"
-    "-fno-strict-overflow"
-    "-fno-strict-aliasing"
-  ];
+  hardeningCflags = lib.optionals withHardening hardening.cflags;
 
   # Configure flags that switch an optional module on or off
   optionalModuleFlags = [
@@ -91,6 +85,8 @@ let
     "--with-http_image_filter_module"
     "--with-http_slice_module"
     "--with-stream"
+    "--with-http_xslt_module"
+    "--with-http_dav_module"
   ];
 
 in assert lib.assertMsg (lib.unique moduleNames == moduleNames)
@@ -110,10 +106,9 @@ stdenv.mkDerivation (finalAttrs: {
     (hardenDep openssl)
     (hardenDep zlib-ng)
     (hardenDep pcre2)
-    (hardenDep libxml2)
-    (hardenDep libxslt)
     (hardenDep perl)
-  ] ++ buildInputs ++ mapModules "inputs"
+  ] ++ lib.optionals withXslt [ (hardenDep libxml2) (hardenDep libxslt) ]
+    ++ buildInputs ++ mapModules "inputs"
     ++ lib.optional withGeoIP (hardenDep geoip)
     ++ lib.optional withImageFilter (hardenDep gd);
 
@@ -123,9 +118,7 @@ stdenv.mkDerivation (finalAttrs: {
     "--with-http_v2_module"
     "--with-http_realip_module"
     "--with-http_addition_module"
-    "--with-http_xslt_module"
     "--with-http_sub_module"
-    "--with-http_dav_module"
     "--with-http_flv_module"
     "--with-http_mp4_module"
     "--with-http_gunzip_module"
@@ -148,6 +141,8 @@ stdenv.mkDerivation (finalAttrs: {
     "--http-uwsgi-temp-path=/tmp/nginx_uwsgi"
     "--http-scgi-temp-path=/tmp/nginx_scgi"
   ] ++ lib.optionals withDebug [ "--with-debug" ]
+    ++ lib.optional withXslt "--with-http_xslt_module"
+    ++ lib.optional withDav "--with-http_dav_module"
     ++ lib.optionals withKTLS [ "--with-openssl-opt=enable-ktls" ]
     ++ lib.optionals withStream [
       "--with-stream"
@@ -167,8 +162,8 @@ stdenv.mkDerivation (finalAttrs: {
     "--with-file-aio" ++ configureFlags
     ++ map (mod: "--add-module=${mod.src}") modules;
 
-  env.NIX_CFLAGS_COMPILE = toString ([
-    "-I${libxml2.dev}/include/libxml2"
+  env.NIX_CFLAGS_COMPILE = toString (lib.optional withXslt
+    "-I${libxml2.dev}/include/libxml2" ++ [
     "-Wno-error=implicit-fallthrough"
     (
       # zlib-ng patch needs this
@@ -245,14 +240,7 @@ stdenv.mkDerivation (finalAttrs: {
 
   inherit postPatch;
 
-  hardeningEnable = lib.optional (!stdenv.hostPlatform.isDarwin) "pie"
-    ++ lib.optionals withHardening [
-      "fortify3"
-      "stackprotector"
-      "format"
-      "relro"
-      "bindnow"
-    ];
+  hardeningEnable = lib.optionals withHardening hardening.enable;
 
   # Inject CFI/LTO LD flags into Makefile after configure completes
   # (CFI can't pass nginx's configure linker test because it requires LTO bitcode)

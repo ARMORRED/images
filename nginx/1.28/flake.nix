@@ -21,19 +21,22 @@
       patchFiles =
         map (p: ./patches + "/${builtins.baseNameOf p.file}") version.patches;
 
-      nginx = pkgs.callPackage ./package {
-        inherit (hardening) stdenv hardenDep withHardening withPerl;
-        inherit (version) version;
-        src = pkgs.fetchurl { inherit (version.source) url hash; };
-        extraPatches = patchFiles;
-      };
+      tiers = import ./tiers.nix;
+
+      package = tier:
+        pkgs.callPackage ./package ({
+          inherit hardening;
+          inherit (hardening) stdenv hardenDep;
+          inherit (version) version;
+          src = pkgs.fetchurl { inherit (version.source) url hash; };
+          extraPatches = patchFiles;
+        } // tiers.${tier});
 
       python =
         pkgs.python3.withPackages (ps: [ ps.pytest ps.podman ps.requests ]);
     in toolkit.lib.mkOutputs {
-      inherit pkgs system version;
-      package = nginx;
-      image = tier:
+      inherit pkgs system version package;
+      image = tier: nginx:
         import ./image.nix {
           inherit pkgs nginx tier;
           inherit (version) version;

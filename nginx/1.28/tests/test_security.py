@@ -101,6 +101,14 @@ class TestTierDifferences:
                 )
             print("[+] No shells available in locked tier")
 
+    @pytest.mark.parametrize("module", ["stream", "http_xslt_module", "http_dav_module"])
+    def test_optional_module(self, container: Container, tier: str, module: str) -> None:
+        """The hardened tier has the optional modules of upstream; the locked tier does not."""
+        exit_code, output = exec_text(container, ["nginx", "-V"])
+        assert exit_code == 0
+        present = f"--with-{module}" in output.split()
+        assert present == (tier == "hardened"), f"{module} present: {present} in {tier}"
+
 
 def readelf(binary: Path, *options: str) -> str:
     """Return the output of the host readelf for binary; fail the test when it cannot run."""
