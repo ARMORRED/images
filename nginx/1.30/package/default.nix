@@ -294,6 +294,8 @@ stdenv.mkDerivation (finalAttrs: {
       disabled = map (lib.removePrefix "--with-")
         (lib.filter (f: !(lib.elem f finalAttrs.configureFlags))
           optionalModuleFlags);
+      # Dynamic modules the upstream image ships and this package does not build.
+      upstreamMissing = [ "acme" "geoip" "image_filter" "njs" ];
     };
     hardening = {
       compiler = stdenv.cc.name;
