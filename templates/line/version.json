@@ -1,0 +1,19 @@
+{
+  "product": "__PRODUCT__",
+  "line": "__LINE__",
+  "version": "__LINE__.0",
+  "source": {
+    "url": "",
+    "hash": ""
+  },
+  "upstream": {
+    "tag": "__LINE__.0"
+  },
+  "status": "candidate",
+  "eol": null,
+  "tiers": [
+    "hardened",
+    "locked"
+  ],
+  "patches": []
+}

@@ -1,0 +1,34 @@
+--- a/src/http/ngx_http_copy_filter_module.c
++++ b/src/http/ngx_http_copy_filter_module.c
+@@ -79,6 +79,21 @@
+ static ngx_http_output_body_filter_pt    ngx_http_next_body_filter;
+ 
+ 
++/*
++ * ngx_output_chain() calls its output filter as
++ * ngx_int_t (*)(void *, ngx_chain_t *). The next body filter has the type
++ * ngx_int_t (*)(ngx_http_request_t *, ngx_chain_t *); calling it through the
++ * output filter type fails the Clang CFI indirect call check, so the call
++ * goes through this function of the exact output filter type.
++ */
++
++static ngx_int_t
++ngx_http_copy_filter_output(void *data, ngx_chain_t *in)
++{
++    return ngx_http_next_body_filter(data, in);
++}
++
++
+ static ngx_int_t
+ ngx_http_copy_filter(ngx_http_request_t *r, ngx_chain_t *in)
+ {
+@@ -117,8 +132,7 @@
+         ctx->bufs = conf->bufs;
+         ctx->tag = (ngx_buf_tag_t) &ngx_http_copy_filter_module;
+ 
+-        ctx->output_filter = (ngx_output_chain_filter_pt)
+-                                  ngx_http_next_body_filter;
++        ctx->output_filter = ngx_http_copy_filter_output;
+         ctx->filter_ctx = r;
+ 
+ #if (NGX_HAVE_FILE_AIO)

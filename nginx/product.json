@@ -1,0 +1,9 @@
+{
+  "name": "nginx",
+  "category": "Web Servers",
+  "description": "Hardened NGINX web server",
+  "homepage": "https://nginx.org",
+  "licence": "BSD-2-Clause",
+  "upstream_image": "docker.io/library/nginx",
+  "main_binary": "/usr/sbin/nginx"
+}

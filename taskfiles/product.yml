@@ -1,0 +1,41 @@
+version: "3"
+
+# Product-level tasks, the only definition of them. A product includes this
+# file with flatten: true, so `task -d <product> <task>` runs them over every
+# version line of the product (a directory holding version.json).
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  list:
+    desc: List the version lines of this product
+    cmds:
+      - |
+        for dir in */; do
+          [ -f "${dir}version.json" ] && echo "${dir%/}"
+        done
+
+  build:
+    desc: Build every version line (TIER=<tier> passes through)
+    cmds:
+      - |
+        set -euo pipefail
+        for dir in */; do
+          [ -f "${dir}version.json" ] || continue
+          echo "[*] Building ${dir%/}"
+          task -d "${dir%/}" build TIER="{{.TIER}}"
+        done
+
+  check:
+    desc: Check every version line
+    cmds:
+      - |
+        set -euo pipefail
+        for dir in */; do
+          [ -f "${dir}version.json" ] || continue
+          echo "[*] Checking ${dir%/}"
+          task -d "${dir%/}" check
+        done

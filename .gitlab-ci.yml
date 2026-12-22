@@ -1,0 +1,8 @@
+# Hands the commit to armorred/project, which builds, tests, publishes, signs
+# and scans the images from this repository.
+trigger-project:
+  trigger:
+    project: armorred/project
+    strategy: depend
+  variables:
+    IMAGES_SHA: $CI_COMMIT_SHA

@@ -1,0 +1,82 @@
+version: "3"
+
+# Root tasks. Product and line tasks live in taskfiles/ and are run with
+# `task -d <product>` and `task -d <product>/<line>`.
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  list:
+    desc: List products and their version lines
+    cmds:
+      - |
+        for product in */; do
+          [ -f "${product}product.json" ] || continue
+          echo "[*] ${product%/}"
+          for line in "${product}"*/; do
+            [ -f "${line}version.json" ] && echo "    ${line%/}"
+          done
+        done
+
+  new:product:
+    desc: Create PRODUCT with its first line LINE from templates/
+    requires:
+      vars: [PRODUCT, LINE]
+    preconditions:
+      - sh: test ! -e "{{.PRODUCT}}"
+        msg: "[-] {{.PRODUCT}} already exists"
+    cmds:
+      - |
+        set -euo pipefail
+        mkdir -p "{{.PRODUCT}}/{{.LINE}}"
+        cp -r templates/product/. "{{.PRODUCT}}/"
+        cp -r templates/line/. "{{.PRODUCT}}/{{.LINE}}/"
+        find "{{.PRODUCT}}" -type f -exec sed -i "s/__PRODUCT__/{{.PRODUCT}}/g; s/__LINE__/{{.LINE}}/g" {} +
+        echo "[+] Created {{.PRODUCT}}/ and {{.PRODUCT}}/{{.LINE}}/"
+        echo "[*] Next: fill product.json, the source in {{.PRODUCT}}/{{.LINE}}/version.json, and the recipe"
+
+  new:line:
+    desc: Create version line LINE of PRODUCT as a full copy of line FROM
+    requires:
+      vars: [PRODUCT, LINE, FROM]
+    preconditions:
+      - sh: test -f "{{.PRODUCT}}/{{.FROM}}/version.json"
+        msg: "[-] {{.PRODUCT}}/{{.FROM}} is not a version line"
+      - sh: test ! -e "{{.PRODUCT}}/{{.LINE}}"
+        msg: "[-] {{.PRODUCT}}/{{.LINE}} already exists"
+    cmds:
+      - |
+        set -euo pipefail
+        mkdir -p "{{.PRODUCT}}/{{.LINE}}"
+        tar -C "{{.PRODUCT}}/{{.FROM}}" --exclude=./build --exclude=./.task -cf - . \
+          | tar -C "{{.PRODUCT}}/{{.LINE}}" -xf -
+        tmp="{{.PRODUCT}}/{{.LINE}}/version.json.tmp"
+        jq --arg line "{{.LINE}}" '.line = $line' "{{.PRODUCT}}/{{.LINE}}/version.json" > "$tmp"
+        mv "$tmp" "{{.PRODUCT}}/{{.LINE}}/version.json"
+        echo "[+] Created {{.PRODUCT}}/{{.LINE}}/ from {{.FROM}}"
+        echo "[*] Next: task -d {{.PRODUCT}}/{{.LINE}} bump VERSION={{.LINE}}.0"
+
+  build:all:
+    desc: Build every product (TIER=<tier> passes through)
+    cmds:
+      - |
+        set -euo pipefail
+        for product in */; do
+          [ -f "${product}product.json" ] || continue
+          echo "[*] Building ${product%/}"
+          task -d "${product%/}" build TIER="{{.TIER}}"
+        done
+
+  check:all:
+    desc: Check every product
+    cmds:
+      - |
+        set -euo pipefail
+        for product in */; do
+          [ -f "${product}product.json" ] || continue
+          echo "[*] Checking ${product%/}"
+          task -d "${product%/}" check
+        done
