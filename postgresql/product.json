@@ -1,0 +1,9 @@
+{
+  "name": "postgresql",
+  "category": "Databases",
+  "description": "Hardened PostgreSQL relational database",
+  "homepage": "https://www.postgresql.org",
+  "licence": "PostgreSQL",
+  "upstream_image": "docker.io/library/postgres",
+  "main_binary": "/bin/postgres"
+}

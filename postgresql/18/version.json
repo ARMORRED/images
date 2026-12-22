@@ -1,0 +1,19 @@
+{
+  "product": "postgresql",
+  "line": "18",
+  "version": "18.7",
+  "source": {
+    "url": "https://ftp.postgresql.org/pub/source/v18.7/postgresql-18.7.tar.bz2",
+    "hash": "sha256-RB365CgMrj4EJeX4dvgFWfsHMcFA8ariKz5aVNBBG/0="
+  },
+  "upstream": {
+    "tag": "18.7"
+  },
+  "status": "supported",
+  "eol": null,
+  "tiers": [
+    "hardened",
+    "locked"
+  ],
+  "patches": []
+}
