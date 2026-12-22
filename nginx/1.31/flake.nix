@@ -27,6 +27,7 @@
         pkgs.callPackage ./package ({
           inherit hardening;
           inherit (hardening) stdenv hardenDep;
+          openssl = pkgs.opensslNginx;
           inherit (version) version;
           src = pkgs.fetchurl { inherit (version.source) url hash; };
           extraPatches = patchFiles;
