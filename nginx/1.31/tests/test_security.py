@@ -44,7 +44,8 @@ UPSTREAM_MODULES = [
 ]
 
 # Prefixes of the flags the locked tier leaves out.
-LOCKED_DROPS = ("stream", "mail", "http_dav_module")
+LOCKED_DROPS = ("stream", "mail", "http_dav_module", "control-api")
+
 
 class TestSecurityHardening:
     """Test security hardening features."""
@@ -143,7 +144,7 @@ class TestTierDifferences:
         expected = tier == "hardened" or not flag.startswith(LOCKED_DROPS)
         assert present == expected, f"{flag} present: {present} in {tier}"
 
-    @pytest.mark.parametrize("module", ["stream", "mail", "http_xslt_module", "http_dav_module"])
+    @pytest.mark.parametrize("module", ["stream", "mail", "http_xslt_module", "http_dav_module", "control-api"])
     def test_optional_module(self, container: Container, tier: str, module: str) -> None:
         """The hardened tier has the optional modules of upstream; the locked tier does not."""
         exit_code, output = exec_text(container, ["nginx", "-V"])

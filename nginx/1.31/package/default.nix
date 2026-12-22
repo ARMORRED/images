@@ -7,7 +7,8 @@
 
 , withDebug ? false, withGeoIP ? false, withImageFilter ? false, withKTLS ? true
 , withStream ? true, withMail ? true, withPerl ? false, withSlice ? true
-, withXslt ? true, withDav ? true, withHardening ? true, modules ? [ ]
+, withXslt ? true, withDav ? true, withControlApi ? true, withHardening ? true
+, modules ? [ ]
 
 , pname ? "nginx", version, nginxVersion ? version
   # Source tarball, a fetchurl derivation of the upstream archive.
@@ -87,6 +88,7 @@ let
     "--with-stream"
     "--with-http_xslt_module"
     "--with-http_dav_module"
+    "--with-control-api"
   ];
 
 in assert lib.assertMsg (lib.unique moduleNames == moduleNames)
@@ -118,7 +120,6 @@ stdenv.mkDerivation (finalAttrs: {
     "--with-http_v2_module"
     "--with-http_v3_module"
     "--with-compat"
-    "--with-control-api"
     "--with-http_json_module"
     "--with-http_realip_module"
     "--with-http_addition_module"
@@ -147,6 +148,7 @@ stdenv.mkDerivation (finalAttrs: {
   ] ++ lib.optionals withDebug [ "--with-debug" ]
     ++ lib.optional withXslt "--with-http_xslt_module"
     ++ lib.optional withDav "--with-http_dav_module"
+    ++ lib.optional withControlApi "--with-control-api"
     ++ lib.optionals withKTLS [ "--with-openssl-opt=enable-ktls" ]
     ++ lib.optionals withStream [
       "--with-stream"
