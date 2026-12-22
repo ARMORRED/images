@@ -1,6 +1,8 @@
 # Hands the commit to armorred/project, which builds, tests, publishes, signs
-# and scans the images from this repository.
+# and scans the images from this repository. Only the default branch is published.
 trigger-project:
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   trigger:
     project: armorred/project
     strategy: depend
