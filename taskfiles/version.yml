@@ -287,9 +287,8 @@ tasks:
           "{{.VERSION_FILE}}" > "{{.VERSION_FILE}}.tmp"
         mv "{{.VERSION_FILE}}.tmp" "{{.VERSION_FILE}}"
         echo "[+] version.json now {{.VERSION}} ($hash)"
-      - task: build
-      - task: load
-      - task: test
+      # A new process: it reads the version from the version.json written above.
+      - task -d "{{.ROOT_DIR}}" build load test TIER="{{.TIER}}" LIB="{{.LIB}}"
 
   bump:nixpkgs:
     desc: Update only this line's nixpkgs pin (REF=<branch> also changes the branch), then build, load and test
