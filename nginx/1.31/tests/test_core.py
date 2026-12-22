@@ -126,11 +126,16 @@ class TestContainerBehavior:
     """Test container behavior and resilience."""
 
     def test_container_logs_available(self, container: Container) -> None:
-        """Test that container logs are available."""
-        logs = get_container_logs(container)
+        """Test that a request appears in the container log."""
+        host_port = get_container_host_port(container)
+        requests.get(f"http://127.0.0.1:{host_port}/logged-request", timeout=5)
 
-        assert len(logs) > 0, "No logs available from container"
-        print("[+] Container logs are available")
+        # The log reaches podman a moment after nginx answers.
+        deadline = time.monotonic() + 10
+        while "/logged-request" not in get_container_logs(container):
+            assert time.monotonic() < deadline, "The request is not in the container log"
+            time.sleep(0.2)
+        print("[+] The request is in the container log")
 
     def test_multiple_concurrent_requests(self, container: Container) -> None:
         """Test handling of multiple concurrent requests."""
