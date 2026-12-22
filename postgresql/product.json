@@ -5,5 +5,11 @@
   "homepage": "https://www.postgresql.org",
   "licence": "PostgreSQL",
   "upstream_image": "docker.io/library/postgres",
-  "main_binary": "/bin/postgres"
+  "main_binary": "/bin/postgres",
+  "notes": [
+    "Runs as uid 999 from the start and refuses to run as root. The upstream image starts as root and then changes to uid 999.",
+    "A directory mounted at /var/lib/postgresql must be writable by uid 999. A new named volume needs no preparation.",
+    "Does not contain gosu, openssl, perl, pg_config or translated messages. An init script that calls one of these tools fails.",
+    "Built with SafeStack and without Clang CFI: the CFI check of indirect calls stops the server when it loads a module."
+  ]
 }

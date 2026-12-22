@@ -11,7 +11,7 @@ each version line builds a hardened tier and a locked tier.
 | =lib/=                    | toolkit flake: hardening profile, image archive, manifest, flake outputs |
 | =taskfiles/=              | the task definitions: =version.yml= (line), =product.yml= |
 | =templates/=              | scaffolding for =new:product= and =new:line=           |
-| =<product>/product.json=  | product metadata and the upstream image                 |
+| =<product>/product.json=  | product metadata, the upstream image, and =notes=: what a user does differently than with it |
 | =<product>/<line>/=       | everything one version line needs                       |
 
 A version line is self-contained: =version.json= (version, source, status,
