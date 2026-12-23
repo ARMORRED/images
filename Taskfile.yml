@@ -39,7 +39,7 @@ tasks:
         echo "[*] Next: fill product.json, the source in {{.PRODUCT}}/{{.LINE}}/version.json, and the recipe"
 
   new:line:
-    desc: Create version line LINE of PRODUCT as a full copy of line FROM
+    desc: Create candidate line LINE of PRODUCT as a full copy of line FROM
     requires:
       vars: [PRODUCT, LINE, FROM]
     preconditions:
@@ -54,7 +54,7 @@ tasks:
         tar -C "{{.PRODUCT}}/{{.FROM}}" --exclude=./build --exclude=./.task -cf - . \
           | tar -C "{{.PRODUCT}}/{{.LINE}}" -xf -
         tmp="{{.PRODUCT}}/{{.LINE}}/version.json.tmp"
-        jq --arg line "{{.LINE}}" '.line = $line' "{{.PRODUCT}}/{{.LINE}}/version.json" > "$tmp"
+        jq --arg line "{{.LINE}}" '.line = $line | .status = "candidate"' "{{.PRODUCT}}/{{.LINE}}/version.json" > "$tmp"
         mv "$tmp" "{{.PRODUCT}}/{{.LINE}}/version.json"
         echo "[+] Created {{.PRODUCT}}/{{.LINE}}/ from {{.FROM}}"
         echo "[*] Next: task -d {{.PRODUCT}}/{{.LINE}} bump VERSION={{.LINE}}.0"

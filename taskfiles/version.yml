@@ -325,6 +325,7 @@ tasks:
       - |
         set -euo pipefail
         base=$(basename "{{.FILE}}")
+        mkdir -p "{{.ROOT_DIR}}/patches"
         cp "{{.FILE}}" "{{.ROOT_DIR}}/patches/$base"
         nix develop "{{.ROOT_DIR}}" {{.LIB_OVERRIDE}} --command jq --arg file "patches/$base" --arg cve "{{.CVE}}" \
           '.patches += [{ file: $file, fixes: [$cve], origin: null, remove_when: null }]' \
