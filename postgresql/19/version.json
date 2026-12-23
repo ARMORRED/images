@@ -15,5 +15,13 @@
     "hardened",
     "locked"
   ],
-  "patches": []
+  "patches": [],
+  "nixosTests": {
+    "hardened": [
+      "postgresql",
+      "postgresql-replication",
+      "postgresql-wal-receiver",
+      "postgresql-tls-client-cert"
+    ]
+  }
 }

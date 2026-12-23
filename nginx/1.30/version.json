@@ -15,5 +15,13 @@
     "hardened",
     "locked"
   ],
-  "patches": []
+  "patches": [],
+  "nixosTests": {
+    "hardened": [
+      "proxyprotocol"
+    ],
+    "locked": [
+      "proxyprotocol"
+    ]
+  }
 }

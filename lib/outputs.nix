@@ -25,6 +25,7 @@ let
   inherit (pkgs) lib;
   mkImage = import ./image.nix { inherit pkgs; };
   mkManifest = import ./manifest.nix { inherit pkgs; };
+  mkNixosTests = import ./nixos-tests.nix { inherit pkgs; };
 
   tierOutputs = tier:
     let
@@ -81,6 +82,14 @@ in {
   }) { } version.tiers;
 
   checks.${system} = lib.mapAttrs (_: o: o.smoke) outputs;
+
+  # legacyPackages: nix flake check does not evaluate the VM tests.
+  legacyPackages.${system}.nixosTests = lib.genAttrs version.tiers (tier:
+    mkNixosTests {
+      inherit (version) product;
+      package = package tier;
+      names = version.nixosTests.${tier} or [ ];
+    });
 
   devShells.${system}.default = pkgs.mkShell { packages = devPackages; };
 }
