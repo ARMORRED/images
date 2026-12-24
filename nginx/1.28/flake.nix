@@ -2,7 +2,7 @@
   description = "nginx 1.28 images: hardened and locked tiers";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     toolkit.url = "github:ARMORRED/images?dir=lib";
   };
 
