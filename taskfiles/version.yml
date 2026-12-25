@@ -342,9 +342,9 @@ tasks:
       NEWEST:
         sh: |
           set -euo pipefail
-          # skopeo takes a registries file other than the host's only as an option.
+          # The image name is complete, so the lookup needs no registries file of the host.
           tags=$(nix develop "{{.REPO_ROOT}}" --command skopeo \
-            ${CONTAINERS_REGISTRIES_CONF:+--registries-conf "$CONTAINERS_REGISTRIES_CONF"} \
+            --registries-conf "${CONTAINERS_REGISTRIES_CONF:-/dev/null}" \
             list-tags "docker://{{.UPSTREAM_IMAGE}}")
           pattern=$(printf '%s' "{{.LINE}}" | sed 's/\./\\./g')
           printf '%s' "$tags" | nix develop "{{.REPO_ROOT}}" --command jq -r '.Tags[]' \
