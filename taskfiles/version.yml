@@ -305,6 +305,75 @@ tasks:
       - sh: 'case "{{.VERSION}}" in {{.LINE}}.*) true ;; *) false ;; esac'
         msg: "[-] VERSION must be {{.LINE}}.<patch>"
     cmds:
+      - task: pin:version
+        vars: { VERSION: "{{.VERSION}}" }
+      # A new process: it reads the version from the version.json written above.
+      - task -d "{{.ROOT_DIR}}" build load test TIER="{{.TIER}}" LIB="{{.LIB}}"
+
+  bump:nixpkgs:
+    desc: Update only this line's nixpkgs pin (REF=<branch> also changes the branch), then build, load and test
+    cmds:
+      - task: pin:nixpkgs
+        vars: { REF: '{{default "" .REF}}' }
+      - task: build
+      - task: load
+      - task: test
+
+  update:
+    desc: Pin the newest upstream release of the line and the head of its nixpkgs branch; build nothing
+    cmds:
+      - task: update:version
+        vars: { CHECK: "" }
+      - task: pin:nixpkgs
+        vars: { REF: "" }
+
+  update:check:
+    desc: Print the pinned and the newest version and nixpkgs revision; change no file
+    cmds:
+      - task: update:version
+        vars: { CHECK: "true" }
+      - task: check:nixpkgs
+
+  update:version:
+    internal: true
+    silent: true
+    vars:
+      # The highest tag <line>.<number> of the upstream image.
+      NEWEST:
+        sh: |
+          set -euo pipefail
+          # skopeo takes a registries file other than the host's only as an option.
+          tags=$(nix develop "{{.REPO_ROOT}}" --command skopeo \
+            ${CONTAINERS_REGISTRIES_CONF:+--registries-conf "$CONTAINERS_REGISTRIES_CONF"} \
+            list-tags "docker://{{.UPSTREAM_IMAGE}}")
+          pattern=$(printf '%s' "{{.LINE}}" | sed 's/\./\\./g')
+          printf '%s' "$tags" | nix develop "{{.REPO_ROOT}}" --command jq -r '.Tags[]' \
+            | grep -E "^$pattern\.[0-9]+\$" | sort -V | tail -n 1 \
+            || { echo "[-] {{.UPSTREAM_IMAGE}} has no tag {{.LINE}}.<number>" >&2; exit 1; }
+      # The version to pin: NEWEST when it is higher than the current one, empty otherwise and with CHECK.
+      PIN:
+        sh: |
+          highest=$(printf '%s\n' "{{.CURRENT}}" "{{.NEWEST}}" | sort -V | tail -n 1)
+          if [ -z "{{.CHECK}}" ] && [ "$highest" != "{{.CURRENT}}" ]; then
+            echo "{{.NEWEST}}"
+          fi
+    cmds:
+      - |
+        if [ -n "{{.CHECK}}" ]; then
+          echo "[*] version: current {{.CURRENT}}, newest {{.NEWEST}}"
+        elif [ -z "{{.PIN}}" ]; then
+          echo "[*] version: {{.CURRENT}} unchanged, newest upstream tag is {{.NEWEST}}"
+        fi
+      - for: { var: PIN }
+        task: pin:version
+        vars: { VERSION: "{{.ITEM}}" }
+
+  pin:version:
+    internal: true
+    silent: true
+    requires:
+      vars: [VERSION]
+    cmds:
       - |
         set -euo pipefail
         # The source URL of the current version, with the version replaced.
@@ -315,25 +384,42 @@ tasks:
           '.version = $v | .upstream.tag = $v | .source = { url: $url, hash: $hash }' \
           "{{.VERSION_FILE}}" > "{{.VERSION_FILE}}.tmp"
         mv "{{.VERSION_FILE}}.tmp" "{{.VERSION_FILE}}"
-        echo "[+] version.json now {{.VERSION}} ($hash)"
-      # A new process: it reads the version from the version.json written above.
-      - task -d "{{.ROOT_DIR}}" build load test TIER="{{.TIER}}" LIB="{{.LIB}}"
+        echo "[+] version: {{.CURRENT}} -> {{.VERSION}} ($hash)"
 
-  bump:nixpkgs:
-    desc: Update only this line's nixpkgs pin (REF=<branch> also changes the branch), then build, load and test
-    vars:
-      REF_ARG: '{{default "" .REF}}'
+  pin:nixpkgs:
+    internal: true
+    silent: true
     cmds:
       - |
         set -euo pipefail
-        if [ -n "{{.REF_ARG}}" ]; then
-          sed -i 's#nixpkgs.url = "github:NixOS/nixpkgs/[^"]*"#nixpkgs.url = "github:NixOS/nixpkgs/{{.REF_ARG}}"#' "{{.ROOT_DIR}}/flake.nix"
+        locked() {
+          nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile {{.ROOT_DIR}}/flake.lock); in l.nodes.${l.nodes.root.inputs.nixpkgs}.locked.rev'
+        }
+        before=$(locked)
+        if [ -n "{{.REF}}" ]; then
+          sed -i 's#nixpkgs.url = "github:NixOS/nixpkgs/[^"]*"#nixpkgs.url = "github:NixOS/nixpkgs/{{.REF}}"#' "{{.ROOT_DIR}}/flake.nix"
         fi
-        nix flake update nixpkgs --flake "{{.ROOT_DIR}}"
-        echo "[+] nixpkgs pin updated in {{.ROOT_DIR}}/flake.lock"
-      - task: build
-      - task: load
-      - task: test
+        # --refresh: the head of the branch as it is, not as cached.
+        nix flake update nixpkgs --refresh --flake "{{.ROOT_DIR}}"
+        after=$(locked)
+        if [ "$before" = "$after" ]; then
+          echo "[*] nixpkgs: $after unchanged"
+        else
+          echo "[+] nixpkgs: $before -> $after"
+        fi
+
+  check:nixpkgs:
+    internal: true
+    silent: true
+    cmds:
+      - |
+        set -euo pipefail
+        locked=$(nix eval --raw --impure --expr 'let l = builtins.fromJSON (builtins.readFile {{.ROOT_DIR}}/flake.lock); in l.nodes.${l.nodes.root.inputs.nixpkgs}.locked.rev')
+        branch=$(sed -nE 's#.*nixpkgs\.url = "github:NixOS/nixpkgs/([^"]+)".*#\1#p' "{{.ROOT_DIR}}/flake.nix")
+        [ -n "$branch" ] || { echo "[-] {{.ROOT_DIR}}/flake.nix names no nixpkgs branch" >&2; exit 1; }
+        head=$(GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/NixOS/nixpkgs "refs/heads/$branch" | cut -f1)
+        [ -n "$head" ] || { echo "[-] nixpkgs has no branch $branch" >&2; exit 1; }
+        echo "[*] nixpkgs: locked $locked, head of $branch $head"
 
   bump:lib:
     desc: Update this line's toolkit pin (lib/), then build, load and test

@@ -51,6 +51,9 @@ From a version line (=task -d nginx/1.28 <task>=):
 - =scan:report= :: =scan-oci.html= beside each report
 - =compare= :: distinct vulnerability ids by severity and size, upstream and each tier
 - =bump VERSION=1.28.1=, =bump:nixpkgs [REF=]=, =bump:lib=
+- =update= :: pins only, builds nothing: the highest upstream image tag =<line>.<number>= when it is higher than
+  the current version (never a lower one), and the head of the nixpkgs branch that =flake.nix= names
+- =update:check= :: the current and the newest version, the locked nixpkgs revision and the branch head; changes no file
 - =patch:add FILE= CVE==, =check=, =clean=
 
 Artifacts go to =<line>/build/= (gitignored).
