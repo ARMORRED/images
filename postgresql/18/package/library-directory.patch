@@ -1,0 +1,20 @@
+The server loads native code from its own library directory only, which is read-only.
+A file that a session writes is never loaded.
+
+--- a/src/backend/utils/fmgr/dfmgr.c
++++ b/src/backend/utils/fmgr/dfmgr.c
+@@ -223,6 +223,14 @@
+ 
+ 	if (file_scanner == NULL)
+ 	{
++		if (strncmp(libname, pkglib_path, strlen(pkglib_path)) != 0 ||
++			libname[strlen(pkglib_path)] != '/' ||
++			strstr(libname, "/..") != NULL)
++			ereport(ERROR,
++					(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
++					 errmsg("library \"%s\" is outside the library directory of the server",
++							libname)));
++
+ 		/*
+ 		 * File not loaded yet.
+ 		 */

@@ -2,9 +2,11 @@
 
 import os
 import secrets
+import subprocess
 import time
 from collections.abc import Callable, Generator
 from contextlib import ExitStack
+from pathlib import Path
 from typing import Any
 
 import podman
@@ -46,18 +48,56 @@ def cleanup() -> Generator[ExitStack, None, None]:
         yield stack
 
 
+@pytest.fixture(scope="session")
+def certificate(tmp_path_factory: pytest.TempPathFactory) -> dict[str, bytes]:
+    """Create a server certificate for 127.0.0.1 and its key; return them by file name."""
+    directory = tmp_path_factory.mktemp("certificate")
+    files = {name: directory / name for name in ("server.crt", "server.key")}
+    command = ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+    command += ["-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1"]
+    command += ["-keyout", str(files["server.key"]), "-out", str(files["server.crt"])]
+    subprocess.run(command, capture_output=True, check=True)  # noqa: S603
+    return {name: Path(path).read_bytes() for name, path in files.items()}
+
+
+def create_secret(
+    client: podman.PodmanClient, cleanup: ExitStack, target: str, content: bytes, uid: int = 999
+) -> dict[str, str | int]:
+    """Create a secret; return the option that mounts it at /run/secrets/<target> for uid."""
+    name = f"postgresql_test_{time.time_ns()}"
+    client.secrets.create(name, content)
+    cleanup.callback(client.secrets.remove, name)
+    return {"source": name, "target": f"/run/secrets/{target}", "uid": uid, "gid": uid, "mode": 0o400}
+
+
 @pytest.fixture(scope="module")
-def start(podman_client: podman.PodmanClient, cleanup: ExitStack, request: pytest.FixtureRequest) -> Start:
+def secret_certificate(
+    podman_client: podman.PodmanClient, cleanup: ExitStack, certificate: dict[str, bytes]
+) -> list[dict[str, str | int]]:
+    """Return the options that mount the server certificate and key."""
+    return [create_secret(podman_client, cleanup, name, content) for name, content in certificate.items()]
+
+
+@pytest.fixture(scope="module")
+def start(
+    podman_client: podman.PodmanClient,
+    cleanup: ExitStack,
+    certificate: dict[str, bytes],
+    request: pytest.FixtureRequest,
+) -> Start:
     """Return a function that runs the image read-only and with no capabilities.
 
-    Its arguments are those of podman-py.
+    Its arguments are those of podman-py. The locked tier needs a certificate, which is
+    mounted unless certificate is false or the caller mounts its own. image is another one
+    than the image under test.
     """
 
     def run(command: list[str] | None = None, **options: Any) -> Container:
         settings: dict[str, Any] = {
             "name": f"postgresql_test_{time.time_ns()}",
             "read_only": True,
-            "publish_all_ports": True,
+            # A random port of the loopback address: test servers accept no other host.
+            "ports": {"5432/tcp": ("127.0.0.1", 0)},
             "mounts": [
                 {"type": "tmpfs", "source": "tmpfs", "target": target, "size": "64m"}
                 for target in ("/tmp", "/run/postgresql")
@@ -65,8 +105,18 @@ def start(podman_client: podman.PodmanClient, cleanup: ExitStack, request: pytes
             "cap_drop": ["ALL"],
             # podman-py passes security_opt as SELinux options; this sets no_new_privs.
             "no_new_privileges": True,
+            # journald stores lines after the container exits; a file has them at once.
+            "log_config": {"Type": "k8s-file"},
         }
-        image = request.config.getoption("--image")
+        image = options.pop("image", request.config.getoption("--image"))
+        if options.pop("certificate", True) and request.config.getoption("--tier") == "locked":
+            uid = int(str(options.get("user", "999")).split(":")[0])
+            mounted = {entry["target"] for entry in options.get("secrets", [])}
+            options["secrets"] = options.get("secrets", []) + [
+                create_secret(podman_client, cleanup, name, content, uid)
+                for name, content in certificate.items()
+                if f"/run/secrets/{name}" not in mounted
+            ]
         container = podman_client.containers.create(image, command, **(settings | options))
         cleanup.callback(container.remove, force=True, v=True)
         container.start()
@@ -91,10 +141,7 @@ def secret(podman_client: podman.PodmanClient, cleanup: ExitStack) -> Secret:
     """
 
     def create(target: str, content: bytes) -> dict[str, str | int]:
-        name = f"postgresql_test_{time.time_ns()}"
-        podman_client.secrets.create(name, content)
-        cleanup.callback(podman_client.secrets.remove, name)
-        return {"source": name, "target": f"/run/secrets/{target}", "uid": 999, "gid": 999, "mode": 0o400}
+        return create_secret(podman_client, cleanup, target, content)
 
     return create
 
@@ -150,10 +197,10 @@ def host_port(container: Container, port: int) -> int:
     return int(container.ports[f"{port}/tcp"][0]["HostPort"])
 
 
-def exec_text(container: Container, cmd: list[str]) -> tuple[int, str]:
+def exec_text(container: Container, cmd: list[str], environment: dict[str, str] | None = None) -> tuple[int, str]:
     """Run cmd in the container as the image user; return exit code and stdout plus stderr."""
     user = container.attrs["Config"]["User"]
-    exit_code, (stdout, stderr) = container.exec_run(cmd, user=user, demux=True)
+    exit_code, (stdout, stderr) = container.exec_run(cmd, user=user, demux=True, environment=environment)
     return exit_code, (stdout or b"").decode() + (stderr or b"").decode()
 
 

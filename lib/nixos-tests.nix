@@ -9,9 +9,32 @@
 let
   inherit (pkgs) lib;
 
+  # The NixOS module includes the FastCGI and uwsgi parameter files of the package
+  # in every configuration. A build without these modules knows no such directive:
+  # the module gets a tree of links to the package with those two files empty. The
+  # binary under test stays the same. The module also asks for the package with its
+  # list of extra modules; the tests add none.
+  nginxModulePackage = let
+    tree = pkgs.runCommand "${package.pname}-${package.version}-nixos-test" { } ''
+      cp -rs ${package} $out
+      chmod -R u+w $out
+      for f in fastcgi.conf uwsgi_params; do
+        rm $out/conf/$f
+        touch $out/conf/$f
+      done
+    '';
+    module = tree // {
+      inherit (package) pname version modules;
+      override = args: assert args.modules == [ ]; module;
+    };
+  in if lib.elem "http_fastcgi_module" package.features.disabled then
+    module
+  else
+    package;
+
   products = {
     nginx = name:
-      pkgs.nixosTests.nginx.callTest (_: package) "armorred"
+      pkgs.nixosTests.nginx.callTest (_: nginxModulePackage) "armorred"
       pkgs.nixosTests.nginx.tests.${name};
 
     # The NixOS module reads attributes that only the packages of nixpkgs have. They

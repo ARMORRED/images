@@ -10,7 +10,9 @@ hardening, hardenDep,
 
 withJit ? true, withGssapi ? true, withLdap ? true, withPam ? true
 , withSystemd ? true, withSelinux ? true, withNuma ? true, withIoUring ? true
-, withXml ? true,
+, withXml ? true, withServerFiles ? true, withOpenAccessRules ? true
+, withExternalLibraries ? true
+, withTrustedExtensions ? true, withRemoteExtensions ? true,
 
 version, src, extraPatches ? [ ], }:
 
@@ -74,6 +76,21 @@ let
   # has no locale that selects them), DTrace probes, and the libpq OAuth client flow
   # (libcurl), whose module the upstream image does not ship either.
   leftOut = [ "nls" "dtrace" "libcurl" ];
+
+  # Parts of the server that no configure option selects.
+  builtIn = {
+    server-files-from-sql = withServerFiles;
+    open-access-rules = withOpenAccessRules;
+    external-libraries = withExternalLibraries;
+    trusted-extensions = withTrustedExtensions;
+    remote-extensions = withRemoteExtensions;
+  };
+
+  # Extensions that reach other servers or files, and the sample trigger refint.
+  remoteExtensions = [ "dblink" "file_fdw" "postgres_fdw" "refint" ];
+
+  # Modules that run a command or write files where a setting says.
+  serverFileModules = [ "basebackup_to_shell" "basic_archive" ];
 
   buildInputs = lib.attrValues required ++ [ deps.zlib deps.readline libuuid ]
     ++ lib.mapAttrsToList (_: feature: feature.input)
@@ -150,6 +167,17 @@ in stdenv.mkDerivation (finalAttrs: {
     runHook postCheck
   '';
 
+  # The regression suites load a library of the build directory and use files of the
+  # server, so these restrictions are applied after them; the install step compiles the
+  # changed files again.
+  postCheck = lib.optionalString (!withExternalLibraries) ''
+    patch -p1 < ${./library-directory.patch}
+  '' + lib.optionalString (!withServerFiles) ''
+    patch -p1 < ${./no-server-files.patch}
+  '' + lib.optionalString (!withOpenAccessRules) ''
+    patch -p1 < ${./password-rules.patch}
+  '';
+
   postInstall = ''
     # Development files: headers, static libraries, extension build system, ecpg.
     rm -r $out/include $out/lib/pgxs $out/lib/pkgconfig $out/lib/*.a
@@ -161,6 +189,19 @@ in stdenv.mkDerivation (finalAttrs: {
     patchelf --set-rpath \
       "$(patchelf --print-rpath $out/lib/llvmjit.so | sed 's|${llvmPackages.llvm.lib}|${llvmRuntime}|g')" \
       $out/lib/llvmjit.so
+  '' + lib.optionalString (!withRemoteExtensions) ''
+    for name in ${toString remoteExtensions}; do
+      rm $out/lib/$name.so $out/share/postgresql/extension/$name.control \
+        $out/share/postgresql/extension/$name--*.sql
+    done
+  '' + lib.optionalString (!withServerFiles) ''
+    for name in ${toString serverFileModules}; do
+      rm $out/lib/$name.so
+    done
+  '' + lib.optionalString (!withTrustedExtensions) ''
+    # plpgsql is installed in every new database.
+    find $out/share/postgresql/extension -name '*.control' ! -name plpgsql.control \
+      -exec sed -i 's/^trusted = true$/trusted = false/' {} +
   '';
 
   # The programs record their compiler options, and the bitcode the paths of headers.
@@ -175,8 +216,10 @@ in stdenv.mkDerivation (finalAttrs: {
   passthru = {
     features = {
       enabled = lib.attrNames required
-        ++ lib.attrNames (lib.filterAttrs isOn optional);
-      disabled = lib.attrNames (lib.filterAttrs isOff optional) ++ leftOut;
+        ++ lib.attrNames (lib.filterAttrs isOn optional)
+        ++ lib.attrNames (lib.filterAttrs (_: on: on) builtIn);
+      disabled = lib.attrNames (lib.filterAttrs isOff optional)
+        ++ lib.attrNames (lib.filterAttrs (_: on: !on) builtIn) ++ leftOut;
     };
     hardening = {
       compiler = stdenv.cc.name;
@@ -188,7 +231,10 @@ in stdenv.mkDerivation (finalAttrs: {
       };
     };
     # Source change made in postPatch; it does not fix a CVE.
-    nixPatches = [ "default-socket-directory" ];
+    nixPatches = [ "default-socket-directory" ]
+      ++ lib.optional (!withExternalLibraries) "library-directory.patch"
+      ++ lib.optional (!withServerFiles) "no-server-files.patch"
+      ++ lib.optional (!withOpenAccessRules) "password-rules.patch";
   };
 
   meta = {

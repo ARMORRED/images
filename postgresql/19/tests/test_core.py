@@ -26,7 +26,7 @@ Container = Any
 
 LINE = json.loads((Path(__file__).parent.parent / "version.json").read_text())
 
-# Extensions of the upstream image. xml2 needs libxslt, which the locked tier drops.
+# Extensions of the upstream image.
 EXTENSIONS = set(
     """
     amcheck autoinc bloom btree_gin btree_gist citext cube dblink dict_int dict_xsyn earthdistance
@@ -37,8 +37,12 @@ EXTENSIONS = set(
     """.split()
 )
 
+# Extensions the locked tier drops: xml2 needs libxslt, the others reach other servers or
+# files, or build SQL from their arguments.
+LOCKED_DROPS = {"xml2", "dblink", "file_fdw", "postgres_fdw", "refint"}
+
 # configure options of the upstream image that only the hardened tier has.
-HARDENED_ONLY = ["llvm", "gssapi", "ldap", "pam", "systemd", "selinux", "libnuma", "liburing", "libxml", "libxslt"]
+HARDENED_ONLY = ["llvm", "gssapi", "ldap", "pam", "systemd", "libnuma", "liburing", "libxml", "libxslt"]
 
 
 def host_tool(
@@ -61,7 +65,21 @@ def psql(container: Container, *statements: str, **settings: str) -> tuple[int, 
     for statement in statements:
         command += ["-c", statement]
     result = host_tool(command, environment={name.upper(): setting for name, setting in connection.items()})
-    return result.returncode, result.stdout.decode().rstrip("\n"), result.stderr.decode()
+    return result.returncode, result.stdout.decode(errors="replace").rstrip("\n"), result.stderr.decode()
+
+
+# The options of a server that serves TLS with the certificate in /run/secrets.
+TLS_OPTIONS = ["postgres", "-c", "ssl=on"] + [
+    "-c",
+    "ssl_cert_file=/run/secrets/server.crt",
+    "-c",
+    "ssl_key_file=/run/secrets/server.key",
+]
+
+
+def client_environment(tier: str) -> dict[str, str]:
+    """Return what a client in the container needs: the locked tier asks for the password."""
+    return {"PGPASSWORD": PASSWORD} if tier == "locked" else {}
 
 
 def query(container: Container, *statements: str, **settings: str) -> str:
@@ -104,18 +122,21 @@ class TestServer:
         local_time = query(container, "SELECT timestamptz '2025-07-01 12:00Z' AT TIME ZONE 'Europe/Warsaw'")
         assert local_time == "2025-07-01 14:00:00"
 
-    def test_socket_client(self, container: Container) -> None:
+    def test_socket_client(self, container: Container, tier: str) -> None:
         """psql and pg_isready in the container reach the server through the default socket."""
         assert exec_text(container, ["pg_isready"])[0] == 0
-        exit_code, output = exec_text(container, ["psql", "-U", "postgres", "-Atc", "SELECT 6 * 7"])
+        command = ["psql", "-U", "postgres", "-Atc", "SELECT 6 * 7"]
+        exit_code, output = exec_text(container, command, client_environment(tier))
         assert exit_code == 0 and output.strip() == "42", output
 
     @pytest.mark.parametrize("method", ["gzip", "lz4", "zstd"])
-    def test_dump(self, container: Container, method: str) -> None:
+    def test_dump(self, container: Container, method: str, tier: str) -> None:
         """pg_dump writes each compression format."""
         dump = f"/var/lib/postgresql/{method}.dump"
         exit_code, output = exec_text(
-            container, ["pg_dump", "-U", "postgres", "-Fc", f"--compress={method}", "-f", dump]
+            container,
+            ["pg_dump", "-U", "postgres", "-Fc", f"--compress={method}", "-f", dump],
+            client_environment(tier),
         )
         assert exit_code == 0, output
 
@@ -137,9 +158,9 @@ class TestFeatures:
     """What each tier can do."""
 
     def test_extensions(self, container: Container, tier: str) -> None:
-        """The hardened tier has the extensions of upstream, the locked tier all but xml2; all install."""
+        """The hardened tier has the extensions of upstream, the locked tier all it keeps; all install."""
         names = set(query(container, "SELECT name FROM pg_available_extensions").splitlines())
-        assert names == (EXTENSIONS if tier == "hardened" else EXTENSIONS - {"xml2"})
+        assert names == (EXTENSIONS if tier == "hardened" else EXTENSIONS - LOCKED_DROPS)
         query(container, *(f'CREATE EXTENSION IF NOT EXISTS "{name}" CASCADE' for name in sorted(names)))
 
     @pytest.mark.parametrize("option", HARDENED_ONLY)
@@ -148,6 +169,22 @@ class TestFeatures:
         configure = query(container, "SELECT setting FROM pg_config WHERE name = 'CONFIGURE'")
         assert (f"--with-{option}'" in configure) == (tier == "hardened"), configure
         assert (f"--without-{option}'" in configure) == (tier == "locked"), configure
+
+    def test_sepgsql(self, container: Container, start: Start, tier: str) -> None:
+        """Both tiers have sepgsql: off by default, and it refuses to work without a SELinux policy.
+
+        Enforcement of a policy needs a host with SELinux and is not tested here.
+        """
+        assert query(container, "SHOW shared_preload_libraries").count("sepgsql") == 0
+        # The server starts only when the module and the libselinux it links load.
+        command = ["postgres", "-c", "shared_preload_libraries=sepgsql"]
+        server = start(command, environment={"POSTGRES_PASSWORD": PASSWORD})
+        wait_until_listening(server)
+        script = query(server, "SELECT setting FROM pg_config WHERE name = 'SHAREDIR'") + "/contrib/sepgsql.sql"
+        # The module answers the installation script that upstream documents for it.
+        command = ["psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-f", script]
+        exit_code, output = exec_text(server, command, client_environment(tier))
+        assert exit_code != 0 and "sepgsql is not currently enabled" in output, output
 
     def test_jit(self, container: Container, tier: str) -> None:
         """The hardened tier compiles an expensive query, with inlining; the locked tier interprets it."""
@@ -205,9 +242,13 @@ class TestConfiguration:
         wait_until_listening(container)
         assert query(container, "SELECT 1") == "1"
 
-    def test_trust(self, start: Start) -> None:
-        """POSTGRES_HOST_AUTH_METHOD=trust needs no password and logs a warning."""
+    def test_trust(self, start: Start, tier: str) -> None:
+        """POSTGRES_HOST_AUTH_METHOD=trust needs no password and logs a warning; locked refuses it."""
         container = start(environment={"POSTGRES_HOST_AUTH_METHOD": "trust"})
+        if tier == "locked":
+            assert wait_until_exited(container) == 1
+            assert "scram-sha-256 only" in container_logs(container)
+            return
         wait_until_listening(container)
         assert query(container, "SELECT 1", pgpassword="") == "1"
         assert "WARNING: POSTGRES_HOST_AUTH_METHOD" in container_logs(container)

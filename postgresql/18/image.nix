@@ -4,7 +4,23 @@ let
   inherit (pkgs) lib;
   major = lib.versions.major version;
 
-  entrypoint = pkgs.callPackage ./entrypoint.nix { };
+  entrypoint = pkgs.callPackage ./entrypoint.nix { inherit tier; };
+
+  # No tier has loadable builtins: the upstream image has none, and they add sockets and
+  # other system calls to the shell. The locked shell also opens no network connection
+  # (/dev/tcp). initdb and the entrypoint need a shell.
+  shell = (if tier == "locked" then
+    pkgs.bashNonInteractive.overrideAttrs (old: {
+      configureFlags = (old.configureFlags or [ ])
+        ++ [ "--disable-net-redirections" ];
+    })
+  else
+    pkgs.bashInteractive).overrideAttrs (old: {
+      # Before the debug output is split off: it would keep links to the builtins.
+      postInstall = (old.postInstall or "") + ''
+        rm -r $out/lib/bash
+      '';
+    });
 
   # The one locale of the upstream image beside C and POSIX, at the path where glibc
   # looks for it in every environment.
@@ -14,29 +30,36 @@ let
   };
 
   # Single programs of packages whose other programs are not needed.
-  tools = pkgs.runCommand "postgres-image-tools" { } ''
-    install -Dm755 -t $out/bin \
-      ${pkgs.glibc.bin}/bin/locale ${pkgs.xz.bin}/bin/xz ${pkgs.zstd.bin}/bin/zstd
-    ln -s xz $out/bin/xzcat
-    ln -s ${pkgs.mawk}/bin/mawk $out/bin/awk
-  '';
+  # The scripts of the gzip package name another shell: the locked tier takes the program
+  # and has gunzip and zcat of its own.
+  tools = pkgs.runCommand "postgres-image-tools" { }
+    (lib.optionalString (tier == "locked") ''
+      install -Dm755 -t $out/bin ${pkgs.gzip}/bin/gzip
+      printf '#!/bin/sh\nexec gzip -d "$@"\n' > $out/bin/gunzip
+      printf '#!/bin/sh\nexec gzip -cd "$@"\n' > $out/bin/zcat
+      chmod 755 $out/bin/gunzip $out/bin/zcat
+    '' + ''
+      install -Dm755 -t $out/bin \
+        ${pkgs.glibc.bin}/bin/locale ${pkgs.xz.bin}/bin/xz ${pkgs.zstd.bin}/bin/zstd
+      ln -s xz $out/bin/xzcat
+      ln -s ${pkgs.mawk}/bin/mawk $out/bin/awk
+    '');
 
   # Filters that initialization scripts written for the upstream image use, and the
   # pager of psql.
   scriptTools = [ pkgs.findutils pkgs.gnugrep pkgs.gnused pkgs.less ];
 in {
-  # Both tiers have a shell: initdb, archive commands and the entrypoint need it.
+  # Both tiers have a shell: initdb and the entrypoint need it.
   # getBin leaves the manual pages out.
   contents = map lib.getBin ([
     package
     entrypoint
     tools
-    pkgs.bashInteractive
+    shell
     pkgs.coreutils
     pkgs.getent
-    pkgs.gzip
     pkgs.nss_wrapper
-  ] ++ lib.optionals (tier == "hardened") scriptTools);
+  ] ++ lib.optionals (tier == "hardened") ([ pkgs.gzip ] ++ scriptTools));
 
   # Directories the server writes to have the sticky bit and are open to every uid, as in
   # the upstream image, so the image also runs with another uid.

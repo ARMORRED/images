@@ -1,0 +1,83 @@
+SQL reaches no file of the server outside the data directory and runs no program,
+for superusers too. Single-user mode, which initdb uses, keeps both.
+
+The members of pg_read_server_files, pg_write_server_files and
+pg_execute_server_program hold no privilege of these roles, which closes COPY to or
+from a file or program, absolute paths of the file functions and base backups stored
+on the server. Large objects are not imported from or exported to files, the log
+directory is not an exception for the file functions, and no tablespace is created.
+
+--- a/src/backend/utils/adt/acl.c
++++ b/src/backend/utils/adt/acl.c
+@@ -5284,6 +5284,13 @@
+ bool
+ has_privs_of_role(Oid member, Oid role)
+ {
++	/* SQL reaches no file and runs no program of the server */
++	if (IsUnderPostmaster &&
++		(role == ROLE_PG_READ_SERVER_FILES ||
++		 role == ROLE_PG_WRITE_SERVER_FILES ||
++		 role == ROLE_PG_EXECUTE_SERVER_PROGRAM))
++		return false;
++
+ 	/* Fast path for simple case */
+ 	if (member == role)
+ 		return true;
+--- a/src/backend/utils/adt/genfile.c
++++ b/src/backend/utils/adt/genfile.c
+@@ -72,13 +72,8 @@
+ 	 */
+ 	if (is_absolute_path(filename))
+ 	{
+-		/*
+-		 * Allow absolute paths if within DataDir or Log_directory, even
+-		 * though Log_directory might be outside DataDir.
+-		 */
+-		if (!path_is_prefix_of_path(DataDir, filename) &&
+-			(!is_absolute_path(Log_directory) ||
+-			 !path_is_prefix_of_path(Log_directory, filename)))
++		/* Allow absolute paths within DataDir only */
++		if (!path_is_prefix_of_path(DataDir, filename))
+ 			ereport(ERROR,
+ 					(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+ 					 errmsg("absolute path not allowed")));
+--- a/src/backend/libpq/be-fsstubs.c
++++ b/src/backend/libpq/be-fsstubs.c
+@@ -431,6 +431,11 @@
+ 	LargeObjectDesc *lobj;
+ 	Oid			oid;
+ 
++	if (IsUnderPostmaster)
++		ereport(ERROR,
++				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
++				 errmsg("server files are not reachable from SQL in this build")));
++
+ 	PreventCommandIfReadOnly("lo_import()");
+ 
+ 	/*
+@@ -495,6 +500,11 @@
+ 	LargeObjectDesc *lobj;
+ 	mode_t		oumask;
+ 
++	if (IsUnderPostmaster)
++		ereport(ERROR,
++				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
++				 errmsg("server files are not reachable from SQL in this build")));
++
+ 	/*
+ 	 * open the inversion object (no need to test for failure)
+ 	 */
+--- a/src/backend/commands/tablespace.c
++++ b/src/backend/commands/tablespace.c
+@@ -228,6 +228,11 @@
+ 						stmt->tablespacename),
+ 				 errhint("Must be superuser to create a tablespace.")));
+ 
++	if (IsUnderPostmaster)
++		ereport(ERROR,
++				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
++				 errmsg("tablespaces are disabled in this build")));
++
+ 	/* However, the eventual owner of the tablespace need not be */
+ 	if (stmt->owner)
+ 		ownerId = get_rolespec_oid(stmt->owner, false);

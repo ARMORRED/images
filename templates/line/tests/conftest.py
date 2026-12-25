@@ -48,6 +48,8 @@ def container(podman_client: podman.PodmanClient, request: pytest.FixtureRequest
         cap_drop=["ALL"],
         # podman-py passes security_opt as SELinux options; this sets no_new_privs.
         no_new_privileges=True,
+        # journald stores lines after the container exits; a file has them at once.
+        log_config={"Type": "k8s-file"},
     )
     try:
         wait_until_listening(container)

@@ -2,7 +2,7 @@
   description = "nginx 1.31 images: hardened and locked tiers";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     toolkit.url = "github:ARMORRED/images?dir=lib";
   };
 
@@ -42,7 +42,7 @@
           inherit pkgs nginx tier;
           inherit (version) version;
         };
-      devPackages = [ pkgs.jq pkgs.skopeo python ];
+      devPackages = [ pkgs.jq pkgs.skopeo pkgs.openssl python ];
       nixpkgsRev = nixpkgs.rev or null;
       toolkitRev = toolkit.rev or null;
     };

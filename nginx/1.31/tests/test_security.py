@@ -1,16 +1,14 @@
 """Security hardening tests for Nginx images."""
 
-import io
 import re
 import shutil
 import subprocess
-import tarfile
 from pathlib import Path
 
 import pytest
 from podman.domain.containers import Container
 
-from conftest import exec_text, process_status
+from conftest import exec_text, host_pid, image_paths, process_status, read_file
 
 # The --with- module and feature flags `nginx -V` of the upstream image of this line reports.
 UPSTREAM_MODULES = [
@@ -44,7 +42,22 @@ UPSTREAM_MODULES = [
 ]
 
 # Prefixes of the flags the locked tier leaves out.
-LOCKED_DROPS = ("stream", "mail", "http_dav_module", "control-api")
+LOCKED_DROPS = (
+    "stream",
+    "mail",
+    "http_dav_module",
+    "control-api",
+    "http_v3_module",
+    "http_flv_module",
+    "http_mp4_module",
+    "http_gunzip_module",
+    "http_addition_module",
+    "http_sub_module",
+    "http_slice_module",
+    "http_random_index_module",
+    "http_stub_status_module",
+    "http_json_module",
+)
 
 
 class TestDependencyVersions:
@@ -76,54 +89,47 @@ class TestSecurityHardening:
 
     def test_user_names_resolve(self, container: Container) -> None:
         """Test that /etc/passwd and /etc/group name the image user, with no login shell."""
-        exit_code, output = exec_text(container, ["id", "-un"])
-        assert exit_code == 0, f"id -un failed: {output}"
-        assert output.strip() == "nobody"
+        user = int(container.attrs["Config"]["User"])
+        accounts = [line.split(":") for line in read_file(container, "/etc/passwd").decode().splitlines()]
+        groups = [line.split(":") for line in read_file(container, "/etc/group").decode().splitlines()]
 
-        exit_code, output = exec_text(container, ["id", "-gn"])
-        assert exit_code == 0, f"id -gn failed: {output}"
-        assert output.strip() == "nobody"
-
-        exit_code, output = exec_text(container, ["cat", "/etc/passwd"])
-        assert exit_code == 0
-        for entry in output.splitlines():
-            shell = entry.split(":")[6]
-            assert shell == "/sbin/nologin", f"Login shell in /etc/passwd: {entry}"
+        assert [entry[0] for entry in accounts if int(entry[2]) == user] == ["nobody"]
+        assert [entry[0] for entry in groups if int(entry[2]) == user] == ["nobody"]
+        for entry in accounts:
+            assert entry[6] == "/sbin/nologin", f"Login shell in /etc/passwd: {entry}"
         print("[+] uid 65534 resolves to nobody, no account has a login shell")
 
     def test_minimal_installed_packages(self, container: Container) -> None:
         """Test that no network client tool is installed in /bin, the image's only PATH entry."""
         unnecessary_tools = {"curl", "wget", "nc", "netcat", "telnet", "ftp"}
 
-        exit_code, output = exec_text(container, ["ls", "-1", "/bin"])
-        assert exit_code == 0, f"Listing /bin failed: {output}"
+        installed = {path.removeprefix("/bin/") for path in image_paths(container) if path.startswith("/bin/")}
 
-        found = unnecessary_tools & set(output.split())
+        found = unnecessary_tools & installed
+        assert installed, "Listing /bin failed"
         assert not found, f"Unnecessary tools found in image: {sorted(found)}"
         print("[+] No unnecessary tools found in image")
 
     def test_read_only_root_filesystem(self, container: Container) -> None:
         """Test that the kernel mounts the root filesystem read-only."""
-        exit_code, output = exec_text(container, ["cat", "/proc/self/mounts"])
-        assert exit_code == 0, f"Reading mounts failed: {output}"
+        mounts = Path(f"/proc/{host_pid(container)}/mounts").read_text()
 
         root_options = [
-            fields[3].split(",") for fields in (line.split() for line in output.splitlines()) if fields[1] == "/"
+            fields[3].split(",") for fields in (line.split() for line in mounts.splitlines()) if fields[1] == "/"
         ]
 
-        assert root_options, "No mount for / in /proc/self/mounts"
+        assert root_options, "No mount for / in /proc/<pid>/mounts"
         assert "ro" in root_options[-1], f"Root filesystem is mounted {root_options[-1]}"
         print("[+] Root filesystem is read-only")
 
     def test_tmpfs_writable(self, container: Container) -> None:
-        """Test that tmpfs mounts are writable."""
-        # /tmp should be writable
-        exit_code, output = exec_text(container, ["touch", "/tmp/test-file"])
+        """Test that /tmp is a writable tmpfs and nginx wrote its pid file there."""
+        root = Path(f"/proc/{host_pid(container)}")
+        mounts = [line.split() for line in (root / "mounts").read_text().splitlines()]
 
-        assert exit_code == 0, f"Failed to write to /tmp: {output}"
-
-        # Clean up
-        exec_text(container, ["rm", "/tmp/test-file"])
+        tmp = [fields for fields in mounts if fields[1] == "/tmp"]
+        assert tmp and tmp[-1][2] == "tmpfs" and "rw" in tmp[-1][3].split(","), f"/tmp mount: {tmp}"
+        assert (root / "root/tmp/nginx.pid").read_text().strip() == "1"
         print("[+] tmpfs mounts are writable")
 
 
@@ -132,20 +138,14 @@ class TestTierDifferences:
 
     def test_shell_availability(self, container: Container, tier: str) -> None:
         """Test shell availability based on tier."""
-        shells = ["/bin/bash", "/bin/sh", "/bin/zsh"]
+        shells = {"bash", "sh", "zsh", "dash", "ash"}
+        found = sorted(path for path in image_paths(container) if path.rsplit("/", 1)[-1] in shells)
 
         if tier == "hardened":
-            # Hardened tier should have bash available
-            exit_code, _ = exec_text(container, ["test", "-f", "/bin/bash"])
-            assert exit_code == 0, "Bash should be available in hardened tier"
+            assert "/bin/bash" in found, "Bash should be available in hardened tier"
             print("[+] Bash available in hardened tier")
-        elif tier == "locked":
-            # Locked tier should NOT have any shells
-            for shell in shells:
-                exit_code, _ = exec_text(container, ["test", "-f", shell])
-                assert exit_code != 0, (
-                    f"Shell {shell} should not be available in locked tier"
-                )
+        else:
+            assert not found, f"Shells in the locked tier: {found}"
             print("[+] No shells available in locked tier")
 
     @pytest.mark.parametrize("flag", UPSTREAM_MODULES)
@@ -178,14 +178,10 @@ def readelf(binary: Path, *options: str) -> str:
 
 @pytest.fixture(scope="module")
 def nginx_binary(container: Container, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Copy the binary of the image's entrypoint to a host temp directory."""
-    entrypoint = container.attrs["Config"]["Entrypoint"][0]
-    chunks, _ = container.get_archive(entrypoint)
-    with tarfile.open(fileobj=io.BytesIO(b"".join(chunks))) as archive:
-        stream = archive.extractfile(archive.getmembers()[0])
-        assert stream is not None, f"{entrypoint} is not a regular file in the image"
-        binary = tmp_path_factory.mktemp("elf") / "nginx"
-        binary.write_bytes(stream.read())
+    """Copy the binary the container's process 1 runs to a host temp directory."""
+    executable = str(Path(f"/proc/{host_pid(container)}/exe").readlink())
+    binary = tmp_path_factory.mktemp("elf") / "nginx"
+    binary.write_bytes(read_file(container, executable))
     return binary
 
 
@@ -248,11 +244,8 @@ class TestNetworkSecurity:
 
     def test_only_port_8080_listens(self, container: Container) -> None:
         """Test that 8080 is the only listening TCP port, over IPv4 and IPv6."""
-        ports: set[int] = set()
-        for path in ["/proc/net/tcp", "/proc/net/tcp6"]:
-            exit_code, output = exec_text(container, ["cat", path])
-            assert exit_code == 0, f"Reading {path} failed: {output}"
-            ports |= listening_ports(output)
+        net = Path(f"/proc/{host_pid(container)}/net")
+        ports = listening_ports((net / "tcp").read_text()) | listening_ports((net / "tcp6").read_text())
 
         assert ports == {8080}, f"Listening ports are {sorted(ports)}, expected only 8080"
         print("[+] Only port 8080 is listening")
